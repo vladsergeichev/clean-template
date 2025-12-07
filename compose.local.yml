@@ -1,0 +1,48 @@
+services:
+  clean-template:
+    build: .
+    container_name: ${APP_NAME}
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT}:${APP_PORT}"
+    volumes:
+      - ./src/migrations/versions:/opt/project/src/migrations/versions
+    env_file: ".env"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - clean-template
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://${APP_HOST}:${APP_PORT}/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  postgres:
+    image: postgres:15
+    container_name: ${APP_NAME}-postgres
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - clean-template
+
+volumes:
+  postgres_data:
+
+networks:
+  clean-template:
+    driver: bridge
+

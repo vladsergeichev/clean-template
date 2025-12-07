@@ -1,0 +1,77 @@
+variables:
+  PROJECT_NAME: $CI_PROJECT_NAME
+  IMAGE_NAME: $CI_REGISTRY_IMAGE/$PROJECT_NAME
+  IMAGE_TAG: $CI_PIPELINE_IID-$CI_COMMIT_REF_SLUG
+  PROJECT_DIR: /opt/project/$PROJECT_NAME
+  COMPOSE_FILE: compose.yml
+  SSH_OPTIONS: -i private_key.pem -o StrictHostKeyChecking=no
+
+  DOCKER_TLS_CERTDIR: "/certs"
+  DOCKER_DRIVER: overlay2
+  DOCKER_HOST: tcp://docker:2376
+
+services:
+  - docker:24-dind
+
+stages:
+  - build
+  - staging
+  - prod
+
+build:
+  stage: build
+  image: docker:24
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - docker build --build-arg GITLAB_TOKEN=$GITLAB_TOKEN -t $IMAGE_NAME:$IMAGE_TAG -f Dockerfile .
+    - docker push $IMAGE_NAME:$IMAGE_TAG
+  after_script:
+    - docker logout $CI_REGISTRY
+
+deploy_staging:
+  stage: staging
+  environment:
+    name: staging
+  image: alpine:latest
+  before_script:
+    - apk add openssh-client
+    - echo "$DEPLOY_SSH_PK" > private_key.pem
+    - chmod 600 private_key.pem
+    - echo "$ENV_VALUES" > .env
+    - echo "IMAGE=$IMAGE_NAME:$IMAGE_TAG" >> .env
+  script:
+    - scp $SSH_OPTIONS .env $DEPLOY_USER@$SERVER_HOST_STAGING:$PROJECT_DIR/.env
+    - scp $SSH_OPTIONS $COMPOSE_FILE $DEPLOY_USER@$SERVER_HOST_STAGING:$PROJECT_DIR/$COMPOSE_FILE
+    - ssh $SSH_OPTIONS $DEPLOY_USER@$SERVER_HOST_STAGING "
+        cd $PROJECT_DIR &&
+        echo "$CI_REGISTRY_PASSWORD" | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY &&
+        docker compose -f $COMPOSE_FILE up -d"
+  after_script:
+    - rm -f private_key.pem .env
+  when: manual
+
+deploy_prod:
+  stage: prod
+  environment:
+    name: prod
+  tags:
+    - runner
+  image: alpine:latest
+  before_script:
+    - apk add openssh-client
+    - echo "$DEPLOY_SSH_PK" > private_key.pem
+    - chmod 600 private_key.pem
+    - echo "$ENV_VALUES" > .env
+    - echo "IMAGE=$IMAGE_NAME:$IMAGE_TAG" >> .env
+  script:
+    - scp $SSH_OPTIONS .env $DEPLOY_USER@$SERVER_HOST_PROD:$PROJECT_DIR/.env
+    - scp $SSH_OPTIONS $COMPOSE_FILE $DEPLOY_USER@$SERVER_HOST_PROD:$PROJECT_DIR/$COMPOSE_FILE
+    - ssh $SSH_OPTIONS $DEPLOY_USER@$SERVER_HOST_PROD "
+        cd $PROJECT_DIR &&
+        echo "$CI_REGISTRY_PASSWORD" | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY &&
+        docker compose -f $COMPOSE_FILE up -d"
+  after_script:
+    - rm -f private_key.pem .env
+  when: manual
+
